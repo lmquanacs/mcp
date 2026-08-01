@@ -2,13 +2,15 @@ package dev.mcp.client
 
 import dev.mcp.client.model.CallToolResult
 import dev.mcp.client.model.CompletionRef
+import dev.mcp.client.model.ResponseMeta
 import dev.mcp.client.transport.McpProtocolException
 import java.net.URI
 
 /**
  * Drives every feature kind of the workspace MCP server once each: discovery, tools,
  * resources, resource templates, prompts, and completion — plus a look at how a sandbox
- * refusal and an unknown method surface to a client. Run against a live server:
+ * refusal and an unknown method surface to a client, and the `_meta`/`resultType` envelope
+ * that comes back with every one of those calls. Run against a live server:
  *
  * ```
  * ./gradlew run --args="--url http://127.0.0.1:3000/mcp"
@@ -26,62 +28,73 @@ fun main(args: Array<String>) {
     // optional way to see what the server supports before making any other call.
     val discovery = client.discover()
     println(
-        "server/discover -> ${discovery.serverInfo.name} ${discovery.serverInfo.version} " +
-            "(supports ${discovery.supportedVersions})"
+        "server/discover -> ${discovery.value.serverInfo.name} ${discovery.value.serverInfo.version} " +
+            "(supports ${discovery.value.supportedVersions})"
     )
-    discovery.instructions?.let { println(trim(it, 200)) }
+    discovery.value.instructions?.let { println(trim(it, 200)) }
+    println("  ${metaLine(discovery.meta)}")
     println()
 
     val tools = client.listTools()
-    println("tools/list -> ${tools.size} tool(s)")
-    tools.forEach { println("  - ${it.name}: ${it.description}") }
+    println("tools/list -> ${tools.value.size} tool(s)")
+    tools.value.forEach { println("  - ${it.name}: ${it.description}") }
+    println("  ${metaLine(tools.meta)}")
     println()
 
     val listing = client.callTool("list_directory", mapOf("path" to ".", "recursive" to false))
-    println("tools/call list_directory(.) -> ${describe(listing)}")
-    val firstFile = firstFileFrom(listing)
+    println("tools/call list_directory(.) -> ${describe(listing.value)}")
+    println("  ${metaLine(listing.meta)}")
+    val firstFile = firstFileFrom(listing.value)
     println()
 
     val resources = client.listResources()
-    println("resources/list -> ${resources.size} resource(s)")
-    resources.forEach { println("  - ${it.uri} (${it.name})") }
+    println("resources/list -> ${resources.value.size} resource(s)")
+    resources.value.forEach { println("  - ${it.uri} (${it.name})") }
+    println("  ${metaLine(resources.meta)}")
 
     val templates = client.listResourceTemplates()
-    println("resources/templates/list -> ${templates.size} template(s)")
-    templates.forEach { println("  - ${it.uriTemplate}") }
+    println("resources/templates/list -> ${templates.value.size} template(s)")
+    templates.value.forEach { println("  - ${it.uriTemplate}") }
+    println("  ${metaLine(templates.meta)}")
     println()
 
     val manifest = client.readResource("workspace://manifest")
     println("resources/read workspace://manifest ->")
-    println(trim(manifest.contents[0].text, 300))
+    println(trim(manifest.value.contents[0].text, 300))
+    println("  ${metaLine(manifest.meta)}")
     println()
 
     if (firstFile != null) {
         val file = client.readResource("workspace://files/$firstFile")
         println("resources/read workspace://files/$firstFile ->")
-        println(trim(file.contents[0].text, 200))
+        println(trim(file.value.contents[0].text, 200))
+        println("  ${metaLine(file.meta)}")
         println()
     }
 
     val prompts = client.listPrompts()
-    println("prompts/list -> ${prompts.size} prompt(s)")
-    prompts.forEach { println("  - ${it.name}: ${it.description}") }
+    println("prompts/list -> ${prompts.value.size} prompt(s)")
+    prompts.value.forEach { println("  - ${it.name}: ${it.description}") }
+    println("  ${metaLine(prompts.meta)}")
     println()
 
     if (firstFile != null) {
         val summary = client.getPrompt("summarize_file", mapOf("path" to firstFile))
         println("prompts/get summarize_file($firstFile) ->")
-        println(trim(summary.messages[0].content.text, 300))
+        println(trim(summary.value.messages[0].content.text, 300))
+        println("  ${metaLine(summary.meta)}")
         println()
     }
 
     val completion = client.complete(CompletionRef.resource("workspace://files/{path}"), "path", "")
-    println("completion/complete workspace://files/{path}, path='' -> ${completion.completion.values}")
+    println("completion/complete workspace://files/{path}, path='' -> ${completion.value.completion.values}")
+    println("  ${metaLine(completion.meta)}")
     println()
 
     println("--- error handling ---")
     val escape = client.callTool("read_file", mapOf("path" to "../../../etc/passwd"))
-    println("tools/call read_file(../../../etc/passwd) isError=${escape.isError} -> ${describe(escape)}")
+    println("tools/call read_file(../../../etc/passwd) isError=${escape.value.isError} -> ${describe(escape.value)}")
+    println("  ${metaLine(escape.meta)}")
 
     try {
         client.callTool("does_not_exist", emptyMap())
@@ -116,6 +129,13 @@ private fun firstFileFrom(listing: CallToolResult): String? {
         }
     }
     return null
+}
+
+/** One-line rendering of the `_meta`/`resultType` envelope every JSON-RPC result carries. */
+private fun metaLine(meta: ResponseMeta): String {
+    val server = meta.serverInfo?.let { "${it.name}@${it.version}" } ?: "?"
+    val cache = if (meta.ttlMs != null) " ttlMs=${meta.ttlMs} cacheScope=${meta.cacheScope}" else ""
+    return "meta: resultType=${meta.resultType} serverInfo=$server$cache"
 }
 
 private fun trim(text: String?, maxLength: Int): String {
